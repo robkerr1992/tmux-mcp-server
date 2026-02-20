@@ -235,3 +235,54 @@ func KillSession(sessionName string) error {
 	cmd := exec.Command("tmux", "kill-session", "-t", sessionName)
 	return cmd.Run()
 }
+
+// PipePane starts or stops piping a pane's output to a shell command.
+// If command is empty, piping is stopped for that session.
+func PipePane(sessionName, command string) error {
+	args := []string{"pipe-pane", "-t", sessionName}
+	if command != "" {
+		args = append(args, "-o", command)
+	}
+	cmd := exec.Command("tmux", args...)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to pipe-pane: %v", err)
+	}
+	return nil
+}
+
+// WaitFor blocks until the named signal is received.
+// This wraps `tmux wait-for <channel>`.
+func WaitFor(channel string) error {
+	cmd := exec.Command("tmux", "wait-for", channel)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("wait-for failed: %v", err)
+	}
+	return nil
+}
+
+// Signal sends a signal on the named channel, unblocking any
+// processes waiting via WaitFor. Wraps `tmux wait-for -S <channel>`.
+func Signal(channel string) error {
+	cmd := exec.Command("tmux", "wait-for", "-S", channel)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("signal failed: %v", err)
+	}
+	return nil
+}
+
+// HasSession checks whether a session with the given name exists.
+func HasSession(sessionName string) bool {
+	cmd := exec.Command("tmux", "has-session", "-t", sessionName)
+	return cmd.Run() == nil
+}
+
+// CapturePaneFull captures the entire scrollback buffer of a session,
+// not just the visible screen. Uses -S - to start from the beginning.
+func CapturePaneFull(sessionName string) (string, error) {
+	cmd := exec.Command("tmux", "capture-pane", "-t", sessionName, "-p", "-S", "-")
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("failed to capture full pane: %v", err)
+	}
+	return string(output), nil
+}

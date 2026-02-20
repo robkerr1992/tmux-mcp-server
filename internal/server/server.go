@@ -137,6 +137,59 @@ func registerTools(s *server.MCPServer) error {
 	)
 	s.AddTool(closeSessionTool, closeSessionHandler)
 
+	// pipe_pane tool
+	pipePaneTool := mcp.NewTool("pipe_pane",
+		mcp.WithDescription("Start or stop piping a session's output to a shell command (e.g., logging to a file). Call with an empty command to stop piping."),
+		mcp.WithString("session_name",
+			mcp.Required(),
+			mcp.Description("Name of the session"),
+		),
+		mcp.WithString("command",
+			mcp.Description("Shell command to pipe output to (e.g., \"cat >> /path/to/log.txt\"). Omit or empty to stop piping."),
+		),
+	)
+	s.AddTool(pipePaneTool, pipePaneHandler)
+
+	// wait_for tool
+	waitForTool := mcp.NewTool("wait_for",
+		mcp.WithDescription("Block until a named signal is received. Use with signal tool for inter-process synchronization."),
+		mcp.WithString("channel",
+			mcp.Required(),
+			mcp.Description("Signal channel name to wait on"),
+		),
+	)
+	s.AddTool(waitForTool, waitForHandler)
+
+	// signal tool
+	signalTool := mcp.NewTool("signal",
+		mcp.WithDescription("Send a signal on a named channel, unblocking any processes waiting via wait_for."),
+		mcp.WithString("channel",
+			mcp.Required(),
+			mcp.Description("Signal channel name to send"),
+		),
+	)
+	s.AddTool(signalTool, signalHandler)
+
+	// has_session tool
+	hasSessionTool := mcp.NewTool("has_session",
+		mcp.WithDescription("Check whether a session with the given name exists."),
+		mcp.WithString("session_name",
+			mcp.Required(),
+			mcp.Description("Name of the session to check"),
+		),
+	)
+	s.AddTool(hasSessionTool, hasSessionHandler)
+
+	// capture_pane_full tool
+	capturePaneFullTool := mcp.NewTool("capture_pane_full",
+		mcp.WithDescription("Capture the entire scrollback buffer of a session (not just the visible screen). Useful for reading full agent output after completion."),
+		mcp.WithString("session_name",
+			mcp.Required(),
+			mcp.Description("Name of the session"),
+		),
+	)
+	s.AddTool(capturePaneFullTool, capturePaneFullHandler)
+
 	return nil
 }
 
@@ -253,6 +306,77 @@ func closeSessionHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp
 	}
 
 	return mcp.NewToolResultText(fmt.Sprintf("Session '%s' closed successfully", sessionName)), nil
+}
+
+func pipePaneHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	sessionName, err := request.RequireString("session_name")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	command := request.GetString("command", "")
+
+	err = tmux.PipePane(sessionName, command)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to pipe pane: %v", err)), nil
+	}
+
+	if command == "" {
+		return mcp.NewToolResultText(fmt.Sprintf("Stopped piping output for session '%s'", sessionName)), nil
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("Started piping output for session '%s' to: %s", sessionName, command)), nil
+}
+
+func waitForHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	channel, err := request.RequireString("channel")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	err = tmux.WaitFor(channel)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Wait-for failed: %v", err)), nil
+	}
+
+	return mcp.NewToolResultText(fmt.Sprintf("Signal received on channel '%s'", channel)), nil
+}
+
+func signalHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	channel, err := request.RequireString("channel")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	err = tmux.Signal(channel)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Signal failed: %v", err)), nil
+	}
+
+	return mcp.NewToolResultText(fmt.Sprintf("Signal sent on channel '%s'", channel)), nil
+}
+
+func hasSessionHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	sessionName, err := request.RequireString("session_name")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	exists := tmux.HasSession(sessionName)
+	return mcp.NewToolResultText(fmt.Sprintf("%t", exists)), nil
+}
+
+func capturePaneFullHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	sessionName, err := request.RequireString("session_name")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	content, err := tmux.CapturePaneFull(sessionName)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to capture full pane: %v", err)), nil
+	}
+
+	return mcp.NewToolResultText(content), nil
 }
 
 // Serve starts the server
